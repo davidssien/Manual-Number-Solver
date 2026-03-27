@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/14.8.1/math.js"></script>
+    <title>Andrew Shen Game</title>
+    <style>
+      @import url("https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700;800&display=swap");
+
+      * { font-family: "JetBrains Mono", monospace; }
+
+      @keyframes slideUp { from { transform: translateY(6px); opacity: 0.4; } to { transform: translateY(0); opacity: 1; } }
+      @keyframes correctOut { 0% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(40px); opacity: 0; } }
+      @keyframes wrongShake { 0% { transform: translateY(0); } 15% { transform: translateY(10px); } 30% { transform: translateY(-6px); } 45% { transform: translateY(5px); } 60% { transform: translateY(-3px); } 75% { transform: translateY(2px); } 100% { transform: translateY(0); } }
+      @keyframes flashRed { 0% { color: #fff; } 20% { color: #ef4444; } 60% { color: #ef4444; } 100% { color: #fff; } }
+
+      .anim-slide-up { animation: slideUp 60ms ease-out forwards; }
+      .anim-correct { animation: correctOut 380ms ease-in forwards; }
+      .anim-wrong { animation: wrongShake 420ms ease-out forwards; }
+      .anim-flash-red { animation: flashRed 500ms ease-out forwards; }
+
+      /* Wins list fixed to bottom */
+      #wins-display {
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        width: 100%;
+        max-height: 350px; /* optional, scroll if too many wins */
+        overflow-y: auto;
+        padding: 8px 16px;
+      }
+    </style>
+  </head>
+
+  <body class="bg-neutral-800">
+    <div class="w-full h-screen flex flex-col items-center justify-center relative overflow-hidden px-4">
+      <!-- Main centered content -->
+      <div class="flex flex-col items-center justify-center">
+        <div class="flex gap-3 mb-8" id="required-nums">
+          <div class="required-num text-2xl font-bold text-neutral-700 rounded px-3 py-1 tracking-widest"></div>
+          <div class="required-num text-2xl font-bold text-neutral-700 rounded px-3 py-1 tracking-widest"></div>
+          <div class="required-num text-2xl font-bold text-neutral-700 rounded px-3 py-1 tracking-widest"></div>
+          <div class="required-num text-2xl font-bold text-neutral-700 rounded px-3 py-1 tracking-widest"></div>
+        </div>
+
+        <div class="text-8xl font-extrabold text-white tracking-tight" id="text-display"></div>
+        <div class="text-4xl font-bold text-neutral-400 mt-2" id="result-display">= 0</div>
+        <div class="text-xs tracking-widest text-neutral-500 mt-4" id="level-display">~ 1 ~</div>
+        <div class="text-sm font-bold text-red-500 mt-2 h-5" id="error-display"></div>
+      </div>
+
+      <!-- Wins list at bottom -->
+      <ul class="wins-display text-neutral-400 flex flex-col gap-2 w-full items-start" id="wins-display"></ul>
+    </div>
+
+    <script>
+      let expression = "0";
+      let requiredNums = [];
+      let level = 1;
+      let selected = null;
+      let result = 0;
+      let error = null;
+      let animating = false;
+      let pastwins = [];
+
+      const textDisplay = document.getElementById("text-display");
+      const resultDisplay = document.getElementById("result-display");
+      const levelDisplay = document.getElementById("level-display");
+      const errorDisplay = document.getElementById("error-display");
+      const winsDisplay = document.getElementById("wins-display");
+
+      function generateRequiredNums() {
+        requiredNums = Array.from({ length: 4 }, () => Math.floor(Math.random() * 10));
+        document.querySelectorAll(".required-num").forEach((el, i) => {
+          el.dataset.num = requiredNums[i];
+          el.textContent = requiredNums[i];
+        });
+      }
+
+      function updateRequiredHighlights() {
+        const digitCounts = {};
+        expression.replace(/[^0-9]/g, "").split("").forEach(d => {
+          digitCounts[d] = (digitCounts[d] || 0) + 1;
+        });
+        const requiredCounts = {};
+        requiredNums.forEach(n => { requiredCounts[n] = (requiredCounts[n] || 0) + 1; });
+        const usedCounts = {};
+        document.querySelectorAll(".required-num").forEach(el => {
+          const num = Number(el.dataset.num);
+          usedCounts[num] = (usedCounts[num] || 0) + 1;
+          const timesUsed = digitCounts[num] || 0;
+          const timesNeeded = requiredCounts[num] || 0;
+          el.classList.remove("text-neutral-700","text-neutral-300","text-red-500");
+          if (timesUsed > timesNeeded) el.classList.add("text-red-500");
+          else if (usedCounts[num] <= timesUsed) el.classList.add("text-neutral-300");
+          else el.classList.add("text-neutral-700");
+        });
+      }
+
+      function usesRequiredNums() {
+        const digits = expression.replace(/[^0-9]/g,"").split("").map(Number);
+        const digitsCopy = [...digits];
+        for (const n of requiredNums) {
+          const idx = digitsCopy.indexOf(n);
+          if(idx === -1) return false;
+          digitsCopy.splice(idx,1);
+        }
+        const digitCounts = {};
+        const requiredCounts = {};
+        digits.forEach(d => { digitCounts[d] = (digitCounts[d] || 0) + 1; });
+        requiredNums.forEach(n => { requiredCounts[n] = (requiredCounts[n] || 0) + 1; });
+        for(const [digit,count] of Object.entries(digitCounts)){
+          if(count > (requiredCounts[digit] || 0)) return false;
+        }
+        return true;
+      }
+
+      function toMathjs(expr) {
+        expr = expr.replace(/log_(\d+)\s*\(/g, (_, base) => `log(${base},`);
+        expr = expr.replace(/(?<![a-zA-Z])log\s*\(/g, "log10(");
+        return expr;
+      }
+
+      function render(slideUp=false) {
+        if(expression.trim() === ""){
+          result=0;
+          textDisplay.textContent="0";
+          resultDisplay.textContent="= 0";
+          levelDisplay.textContent=`~ ${level} ~`;
+          errorDisplay.textContent="";
+          updateRequiredHighlights();
+          return;
+        }
+        try{
+          const evaluated = math.evaluate(toMathjs(expression));
+          if(typeof evaluated !== "number" && typeof evaluated !== "bigint") throw new Error("not a number");
+          result = evaluated;
+          resultDisplay.textContent = `= ${result}`;
+          errorDisplay.textContent = error || "";
+          levelDisplay.textContent = `~ ${level} ~`;
+          if(selected){
+            const before = expression.slice(0,selected[0]);
+            const selText = expression.slice(selected[0],selected[1]+1);
+            const after = expression.slice(selected[1]+1);
+            textDisplay.innerHTML = `${before}<span class="bg-blue-300 rounded-sm text-black">${selText}</span>${after}`;
+          } else textDisplay.textContent = expression;
+        } catch {
+          textDisplay.textContent = expression;
+        }
+        if(slideUp){ textDisplay.classList.remove("anim-slide-up"); void textDisplay.offsetWidth; textDisplay.classList.add("anim-slide-up"); }
+        updateRequiredHighlights();
+      }
+
+      function renderWins() {
+        winsDisplay.innerHTML = "";
+        pastwins.forEach((win, i) => {
+          const div = document.createElement("div");
+          div.textContent = `${i + 1} = ${win}`;
+          winsDisplay.appendChild(div);
+        });
+        // Remove auto scroll-to-bottom
+        // winsDisplay.scrollTop = winsDisplay.scrollHeight;
+      }
+
+      function submit(){
+        if(animating) return;
+        const correct = result==level && usesRequiredNums();
+        const wrongMsg = result != level ? "Wrong answer! Try again." : "Must use all required numbers!";
+        if(correct){
+          animating=true;
+          textDisplay.classList.remove("anim-wrong","anim-flash-red");
+          textDisplay.classList.add("anim-correct");
+          resultDisplay.classList.add("anim-correct");
+          pastwins.push(expression);
+          renderWins();
+          setTimeout(()=>{
+            textDisplay.classList.remove("anim-correct");
+            resultDisplay.classList.remove("anim-correct");
+            level++;
+            expression="0";
+            selected=null;
+            error=null;
+            render();
+            animating=false;
+          },380);
+        } else {
+          error=wrongMsg;
+          errorDisplay.textContent=wrongMsg;
+        }
+      }
+
+      const VALID_CHARS = /[0-9+\-*/()^!.,a-zA-Z_]/;
+      function isOperator(ch){ return /[+\-*/^]/.test(ch); }
+
+      document.addEventListener("keypress",(e)=>{
+        if(animating) return;
+        error=null;
+        const key = e.key;
+        if(key==="Enter") return;
+        if(!VALID_CHARS.test(key)) return;
+        if(isOperator(key)){
+          const last=expression.slice(-1);
+          if(expression==="" || isOperator(last)) return;
+        }
+        if(expression==="0" && /[0-9]/.test(key)) expression=key;
+        else expression+=key;
+        selected=null;
+        render(true);
+      });
+
+      document.addEventListener("keydown",(e)=>{
+        if(animating) return;
+        if(e.ctrlKey && e.key==="a"){ e.preventDefault(); if(expression.length>0) selected=[0,expression.length-1]; render(); return; }
+        if(e.key==="Enter"){ submit(); return; }
+        if(e.key==="'"){ e.preventDefault(); const fakeWin = expression===""?"0":expression; pastwins.push(fakeWin); renderWins(); return; }
+        if(e.key==="Backspace"){ e.preventDefault(); error=null; if(selected){ expression=expression.slice(0,selected[0])+expression.slice(selected[1]+1); selected=null; } else expression=expression.slice(0,-1); render(true); }
+      });
+
+      generateRequiredNums();
+      render();
+    </script>
+</html>
